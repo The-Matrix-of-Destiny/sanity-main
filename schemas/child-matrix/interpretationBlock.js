@@ -69,6 +69,22 @@ export default {
       validation: (Rule) => Rule.min(1).max(22),
     },
     {
+      name: 'gender',
+      title: 'Child Gender',
+      type: 'string',
+      description:
+        'Leave as "Any" unless this copy only fits a girl or a boy (e.g. arcana 3 and 4). A gendered block wins over "Any" for that child.',
+      options: {
+        list: [
+          {title: 'Any', value: 'any'},
+          {title: 'Girl', value: 'female'},
+          {title: 'Boy', value: 'male'},
+        ],
+        layout: 'radio',
+      },
+      initialValue: 'any',
+    },
+    {
       name: 'titleRu',
       title: 'Title (Russian)',
       type: 'string',
