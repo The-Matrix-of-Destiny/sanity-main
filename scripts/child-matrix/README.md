@@ -85,9 +85,8 @@ The kids report our calculator reproduces exactly (`app/lib/kids/kidChart.ts`). 
 | 12 Important for success | `success` | channel | 3–22 |
 | 13 The purpose (one library) | all six purpose slots | sky, socialMale | 3–22 |
 | 15 Fears and blocks | `fears` | bottom | 3–22 |
-| 18 Forecast | `forecast` | the age point | 3–22 |
 
-There is no source text for `sky-character` or `spiritual-main`. Girl/boy pairs exist for arcana 3 and 4 in types 1, 2, 4, 5, 8, 9, 13, 15 and 18, and for 18 and 19 in fears. That matches our gendered blocks one-to-one.
+There is no source text for `sky-character` or `spiritual-main`. Girl/boy pairs exist for arcana 3 and 4 in types 1, 2, 4, 5, 8, 9, 13 and 15, and for 18 and 19 in fears. That matches our gendered blocks one-to-one.
 
 **Rule:** this is someone else's product copy. It goes into the read-only `referenceEn` / `referenceSource` fields as a brief for editors and for the rewrite step. It never goes into `bodyEnProduct`, and it is never committed to git: the extracted corpus lives in the gitignored `out/child-matrix/reference/` folder.
 

@@ -8,4 +8,3 @@
 {"_id":"section.child.spiritual-purpose","_type":"matrixSection","experienceKind":"child","sectionKey":"spiritual-purpose","titleRu":"Духовное предназначение ребёнка","titleEn":"Spiritual Purpose","slug":{"_type":"slug","current":"spiritual-purpose"},"sortOrder":80}
 {"_id":"section.child.self-realization","_type":"matrixSection","experienceKind":"child","sectionKey":"self-realization","titleEn":"Self-Realization","slug":{"_type":"slug","current":"self-realization"},"sortOrder":55}
 {"_id":"section.child.subconscious","_type":"matrixSection","experienceKind":"child","sectionKey":"subconscious","titleEn":"Subconscious","slug":{"_type":"slug","current":"subconscious"},"sortOrder":90}
-{"_id":"section.child.age-forecast","_type":"matrixSection","experienceKind":"child","sectionKey":"age-forecast","titleEn":"The Years Ahead (ages 0–19)","slug":{"_type":"slug","current":"age-forecast"},"sortOrder":100}

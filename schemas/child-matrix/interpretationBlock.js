@@ -120,7 +120,7 @@ export default {
       title: 'Who they are (English)',
       type: 'array',
       of: [{type: 'block'}],
-      description: 'Reading tab 1: two short paragraphs. Years ahead: "This stage". See app docs/kids-matrix/VOICE.md.',
+      description: 'Reading tab 1: two short paragraphs. See app docs/kids-matrix/VOICE.md.',
     },
     {
       name: 'strengthsEn',

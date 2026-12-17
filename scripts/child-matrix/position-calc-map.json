@@ -255,17 +255,6 @@
       ],
       "coverageMode": "all-22",
       "notes": "Fears and blocks; arcana 18/19 seen with girl/boy variants."
-    },
-    "forecast": {
-      "sectionKey": "age-forecast",
-      "calcPath": null,
-      "kidPoints": [
-        "age point",
-        "age point + 40 years",
-        "sum"
-      ],
-      "coverageMode": "all-22",
-      "notes": "16 periods, ages 0–19. Copy is keyed by arcana only, not by age."
     }
   },
   "kidsCalc_comment": "Dec 2026: positions with kidPoints are computed by app lib/kids/kidChart.ts (computeKidPoints point names), verified against 21 birthdates 1983–2025. kidPoints is the order arcana are shown; duplicates are dropped."

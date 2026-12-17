@@ -39,6 +39,7 @@ const AI_GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions'
 const API = 'v2024-01-01'
 const VOICE = fs.readFileSync(path.join(APP, 'docs/kids-matrix/VOICE.md'), 'utf8')
 const CACHE_DIR = path.join(ROOT, 'out/child-matrix/rewrite')
+const CORPUS_DIR = env.CM_CORPUS_DIR || path.join(env.HOME || '', 'child-charts')
 const BACKUP_DIR = path.join(ROOT, 'backups')
 
 const ARCANA_NAMES = {
@@ -54,26 +55,77 @@ const CORE = ['patternName', 'gift', 'shadow', 'characteristicsSummary', 'positi
 const SLOTS = {
   'outer-character': {label: 'Character', ground: [...CORE, 'recommendationsSummary']},
   'sky-character': {label: 'Inner world', ground: [...CORE, 'recommendationsSummary']},
-  'personal-talents': {label: 'Gifts and play', ground: ['patternName', 'gift', 'positiveAspectSummary', 'talents.talents']},
+  'personal-talents': {
+    label: 'Gifts and play',
+    ground: ['patternName', 'gift', 'positiveAspectSummary', 'talents.talents'],
+    list: {label: 'Hobbies to try', sources: ['hobbies', 'talents']},
+  },
   'ancestral-line': {
     label: 'Family patterns',
     ground: ['patternName', 'fatherLine.spiritual', 'fatherLine.spiritualTalent', 'motherLine.spiritual', 'motherLine.spiritualTalent', 'fatherLine.workingNote'],
     note: 'The same text is used for the father\'s and the mother\'s line, so do not name either parent. Describe a strength the family tends to pass on and a family habit to soften, never what ancestors did.',
   },
-  profession: {label: 'Future work', ground: ['patternName', 'gift', 'moneyLine.descriptionSummary', 'moneyLine.recommendedJobs', 'moneyLine.sourcesOfFinancialEnergy']},
-  'personal-result': {label: 'Personal purpose', ground: ['patternName', 'purpose.characterists', 'purpose.tasks', 'purpose.before40']},
-  'social-result': {label: 'Social purpose', ground: ['patternName', 'gift', 'purpose.after40', 'mission']},
+  profession: {
+    label: 'Future work',
+    ground: ['patternName', 'gift', 'moneyLine.descriptionSummary', 'moneyLine.recommendedJobs', 'moneyLine.sourcesOfFinancialEnergy'],
+    list: {label: 'Careers to explore', sources: ['profession']},
+  },
+  'personal-result': {
+    label: 'Personal purpose',
+    ground: ['patternName', 'purpose.characterists', 'purpose.tasks', 'purpose.before40'],
+    list: {label: 'Careers to explore', sources: ['purpose', 'profession']},
+  },
+  'social-result': {
+    label: 'Social purpose',
+    ground: ['patternName', 'gift', 'purpose.after40', 'mission'],
+    list: {label: 'Careers to explore', sources: ['purpose', 'profession']},
+  },
   fears: {
     label: 'What worries them',
     ground: ['patternName', 'shadow', 'negativeAspectSummary', 'workingOnNegativesSummary', 'conversionShadow'],
     note: 'Strengths here are the inner resources that carry your child through worry, not their general character (another reading covers that).',
   },
-  forecast: {
-    label: 'Years ahead',
-    stage: true,
-    ground: ['patternName', 'year.seedPositives', 'year.seedNegatives', 'year.karmic', 'year.integration'],
-    note: 'This describes a stage of childhood (a span of one to three years) shaped by this arcana: the themes on your child\'s mind and how to help. The adult year copy is about adults; translate its themes to childhood and never predict events.',
-  },
+}
+
+/**
+ * Concrete hobby and job ideas per arcana from the reference reports in CM_CORPUS_DIR
+ * (one folder per birthdate, response-m/f.json). Its blocks run several arcana together as
+ * "(N) text", so text is split on those markers; the text before the first marker is the
+ * block's own arcana. Only used to pick ideas: the model is told never to reuse its sentences.
+ */
+function loadCorpusIdeas(dir) {
+  const titles = {
+    Hobbies: 'hobbies',
+    'Talents from birth': 'talents',
+    'Line of activity, future profession options': 'profession',
+    '': 'purpose',
+  }
+  const ideas = {}
+  if (!fs.existsSync(dir)) return ideas
+  for (const folder of fs.readdirSync(dir)) {
+    for (const file of ['response-m.json', 'response-f.json']) {
+      const p = path.join(dir, folder, file)
+      if (!fs.existsSync(p)) continue
+      let data
+      try {
+        data = JSON.parse(fs.readFileSync(p, 'utf8'))
+      } catch {
+        continue
+      }
+      for (const section of data.data || []) {
+        for (const b of section.blocks || []) {
+          const kind = titles[b.title]
+          if (kind === undefined || b.type === 'info') continue
+          const parts = String(b.content || '').replace(/<[^>]+>/g, ' ').split(/\((\d{1,2})\)\s*/)
+          const own = Number(String(b.combination || '').split(',')[0])
+          ideas[kind] ??= {}
+          if (parts[0].trim() && own) ideas[kind][own] ??= parts[0].trim()
+          for (let i = 1; i < parts.length - 1; i += 2) ideas[kind][Number(parts[i])] ??= parts[i + 1].trim()
+        }
+      }
+    }
+  }
+  return ideas
 }
 
 const BANNED = [
@@ -145,21 +197,27 @@ const pick = (doc, dotted) => ptText(dotted.split('.').reduce((o, k) => o?.[k], 
 const words = (s) => s.split(/\s+/).filter(Boolean).length
 
 /** Returns a list of problems; empty means the reading follows VOICE.md. */
-function validate(r, stage) {
+function validate(r, listLabel) {
   const errors = []
   const paras = String(r.summary || '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
   const summaryWords = words(paras.join(' '))
   if (paras.length < 1 || paras.length > 2) errors.push(`summary must be 1–2 paragraphs (got ${paras.length})`)
   if (summaryWords < 50 || summaryWords > 110) errors.push(`summary must be 60–100 words (got ${summaryWords})`)
-  const lists = stage ? {support: [3, 4]} : {strengths: [3, 4], watchFor: [2, 3], support: [3, 4]}
+  const lists = {strengths: [3, 4], watchFor: [2, 3], support: [3, 4]}
   for (const [k, [min, max]] of Object.entries(lists)) {
     const list = Array.isArray(r[k]) ? r[k] : []
     if (list.length < min || list.length > max) errors.push(`${k} needs ${min}–${max} bullets (got ${list.length})`)
     for (const b of list) {
       const m = String(b).match(/^([^:]{2,30}):\s+(.+)$/)
       if (!m) errors.push(`${k} bullet is not "Label: sentence": ${b}`)
-      else if (words(m[2]) > 28) errors.push(`${k} bullet sentence over 25 words: ${b}`)
+      else if (m[1] !== listLabel && words(m[2]) > 28) errors.push(`${k} bullet sentence over 25 words: ${b}`)
     }
+  }
+  if (listLabel) {
+    const item = (r.support || []).find((b) => String(b).startsWith(`${listLabel}:`))
+    const count = item ? item.slice(listLabel.length + 1).split(/,|\band\b/).filter((s) => s.trim()).length : 0
+    if (!item) errors.push(`support must include a "${listLabel}: a, b, c, d" bullet`)
+    else if (count < 4 || count > 7) errors.push(`"${listLabel}" must list 4–6 concrete items (got ${count})`)
   }
   const all = [r.summary, ...(r.strengths || []), ...(r.watchFor || []), ...(r.support || [])].join('\n')
   for (const re of BANNED) {
@@ -173,9 +231,8 @@ async function generate(slotKey, arcana, adult) {
   const slot = SLOTS[slotKey]
   const name = ARCANA_NAMES[arcana]
   const grounding = Object.fromEntries(slot.ground.map((f) => [f, pick(adult, f)]).filter(([, v]) => v))
-  const shape = slot.stage
-    ? '{"summary": string (This stage, 2 paragraphs separated by a blank line), "support": string[]}'
-    : '{"summary": string (Who they are, 2 paragraphs separated by a blank line), "strengths": string[], "watchFor": string[], "support": string[]}'
+  const ideas = slot.list ? slot.list.sources.map((s) => CORPUS[s]?.[arcana]).filter(Boolean).join('\n\n') : ''
+  const shape = '{"summary": string (Who they are, 2 paragraphs separated by a blank line), "strengths": string[], "watchFor": string[], "support": string[]}'
   const system = `You write parent-facing readings for The Matrix of Destiny kids report. Follow these rules exactly:\n\n${VOICE}\n\nRespond with one JSON object only, no markdown: ${shape}`
   const user = [
     `Slot: ${slotKey} (${slot.label})`,
@@ -183,6 +240,9 @@ async function generate(slotKey, arcana, adult) {
     slot.note || '',
     'Ground the reading in this meaning of the arcana from our adult chart (it addresses adults; translate it to a child and a parent, keep only what fits a child):',
     JSON.stringify(grounding, null, 1),
+    slot.list
+      ? `One "How to help" bullet must be "${slot.list.label}: " followed by 4–6 concrete, comma-separated ${slot.list.label === 'Hobbies to try' ? 'activities, classes or hobbies' : 'jobs or career fields'}. Take them from the ideas in this reference report for the same arcana; name the items only and never reuse its sentences, claims or tone. Skip anything on the never-write list.\nReference report:\n${ideas || '(none for this arcana; use the adult meaning above)'}`
+      : '',
   ].filter(Boolean).join('\n')
 
   let messages = [{role: 'system', content: system}, {role: 'user', content: user}]
@@ -209,8 +269,8 @@ async function generate(slotKey, arcana, adult) {
       messages = [...messages, {role: 'assistant', content: text}, {role: 'user', content: 'That was not valid JSON. Reply with the JSON object only.'}]
       continue
     }
-    const errors = validate(parsed, slot.stage)
-    if (!errors.length) return {summary: parsed.summary, strengths: parsed.strengths || [], watchFor: parsed.watchFor || [], support: parsed.support}
+    const errors = validate(parsed, slot.list?.label)
+    if (!errors.length) return {summary: parsed.summary, strengths: parsed.strengths, watchFor: parsed.watchFor, support: parsed.support}
     last = new Error(errors.join('; '))
     messages = [...messages, {role: 'assistant', content: text}, {role: 'user', content: `Fix these and reply with the full JSON again: ${errors.join('; ')}`}]
   }
@@ -230,9 +290,7 @@ const block = (text, style = 'normal', listItem) => {
 /** One Portable Text array for today's single-tab page: summary, then each list under its heading. */
 function toFields(r, slotKey, arcana) {
   const summaryEn = r.summary.split(/\n\s*\n/).map((p) => block(p.trim()))
-  const groups = SLOTS[slotKey].stage
-    ? [['How to help', r.support]]
-    : [['Strengths', r.strengths], ['Watch for', r.watchFor], ['How to help', r.support]]
+  const groups = [['Strengths', r.strengths], ['Watch for', r.watchFor], ['How to help', r.support]]
   const bodyEnProduct = [...summaryEn, ...groups.flatMap(([h, list]) => [block(h, 'h4'), ...list.map((b) => block(b, 'normal', true))])]
   return {
     titleEn: `Arcana ${arcana} — ${ARCANA_NAMES[arcana]}`,
@@ -247,6 +305,7 @@ function toFields(r, slotKey, arcana) {
 }
 
 // ---- run ----
+const CORPUS = loadCorpusIdeas(CORPUS_DIR)
 const slotKeys = (opts.slots || Object.keys(SLOTS)).filter((s) => SLOTS[s] || console.error(`unknown slot ${s}`))
 const blocks = await query(
   `*[_type == "interpretationBlock" && experienceKind == "child" && position->positionKey in $slots]`,
