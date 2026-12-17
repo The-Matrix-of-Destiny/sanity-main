@@ -106,6 +106,17 @@ const client = createClient({
   useCdn: false,
   perspective: 'raw',
 })
+if (flag('--restore')) {
+  const docs = JSON.parse(fs.readFileSync(opt('--restore'), 'utf8'))
+  for (let i = 0; i < docs.length; i += 50) {
+    const tx = client.transaction()
+    for (const doc of docs.slice(i, i + 50)) tx.createOrReplace(doc)
+    await tx.commit()
+  }
+  console.log(`restored ${docs.length} docs from ${opt('--restore')}`)
+  exit(0)
+}
+
 const blocks = await client.fetch(
   `*[_type == "interpretationBlock" && experienceKind == "child"]{
     _id, "positionKey": position->positionKey, arcanaNumber, gender, referenceEn
@@ -171,11 +182,43 @@ if (!apply) {
   exit(0)
 }
 
-for (let i = 0; i < patches.length; i += 50) {
+// --product (testing only): also overwrite bodyEnProduct and clear bulletsEn, drafts only so
+// nothing goes live. The full current docs are saved first; restore with --restore <file>.
+const product = flag('--product')
+const toWrite = product ? patches.filter((p) => p.id.startsWith('drafts.')) : patches
+if (product) {
+  const ids = [...new Set(toWrite.map((p) => p.id))]
+  const docs = await client.fetch(`*[_id in $ids]`, {ids})
+  const backupDir = path.join(here, '../../backups')
+  fs.mkdirSync(backupDir, {recursive: true})
+  const backup = path.join(backupDir, `child-matrix-before-reference-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+  fs.writeFileSync(backup, JSON.stringify(docs, null, 2))
+  console.log(`backed up ${docs.length} docs -> ${path.relative(process.cwd(), backup)}`)
+}
+
+const toBlocks = (text, sourceId) =>
+  text
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p, i) => ({
+      _type: 'block',
+      _key: `ref${sourceId}p${i}`,
+      style: 'normal',
+      markDefs: [],
+      children: [{_type: 'span', _key: `ref${sourceId}s${i}`, text: p, marks: []}],
+    }))
+
+for (let i = 0; i < toWrite.length; i += 50) {
   const tx = client.transaction()
-  for (const p of patches.slice(i, i + 50)) {
-    tx.patch(p.id, (patch) => patch.set({referenceEn: p.text, referenceSource: `${SOURCE}#${p.sourceId}`}))
+  for (const p of toWrite.slice(i, i + 50)) {
+    const fields = {referenceEn: p.text, referenceSource: `${SOURCE}#${p.sourceId}`}
+    if (product) fields.bodyEnProduct = toBlocks(p.text, p.sourceId)
+    tx.patch(p.id, (patch) => {
+      const next = patch.set(fields)
+      return product ? next.unset(['bulletsEn']) : next
+    })
   }
   await tx.commit({autoGenerateArrayKeys: true})
-  console.log(`patched ${Math.min(i + 50, patches.length)}/${patches.length}`)
+  console.log(`patched ${Math.min(i + 50, toWrite.length)}/${toWrite.length}`)
 }

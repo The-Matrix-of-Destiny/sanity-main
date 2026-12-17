@@ -97,6 +97,8 @@ pnpm cm:reference:dry
 pnpm cm:reference            # patches referenceEn + referenceSource on the matched blocks (drafts and published)
 ```
 
+Testing only: `--apply --product` also overwrites `bodyEnProduct` and clears `bulletsEn`, on drafts only. It first saves the current docs to `backups/child-matrix-before-reference-<time>.json`; put them back with `--restore <that file>`. Applied to production drafts on 2026-12-17 (399 blocks) so the kids page can be tested; production never reads drafts.
+
 Needs `SANITY_STUDIO_PROJECT_ID`, `SANITY_STUDIO_DATASET` and `SANITY_WRITE_TOKEN` (the dry run accepts `SANITY_API_TOKEN`; reading drafts needs a token either way).
 
 Last dry run (production, 2026-12-17): 399 patches, 0 real gaps. `social-result` 13 has no block because our calculator never produces it there. `social-female` 10 and 11 each have two drafts (`…social-female.10` and `…social-purpose-social-female-10`): delete the dotted ones.
