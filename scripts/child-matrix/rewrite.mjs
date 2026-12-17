@@ -142,6 +142,7 @@ function parseArgs(args) {
     const a = args[i]
     if (a === '--dry') o.dry = true
     else if (a === '--force') o.force = true
+    else if (a === '--long') o.long = true
     else if (a === '--publish') o.publish = true
     else if (a === '--slot') o.slots = args[++i].split(',')
     else if (a === '--arcana') o.arcana = args[++i].split(',').map(Number)
@@ -197,20 +198,23 @@ const pick = (doc, dotted) => ptText(dotted.split('.').reduce((o, k) => o?.[k], 
 const words = (s) => s.split(/\s+/).filter(Boolean).length
 
 /** Returns a list of problems; empty means the reading follows VOICE.md. */
+const FORMAT = opts.long
+  ? {paras: [3, 4], summary: [220, 340], bullet: 45, lists: {strengths: [4, 5], watchFor: [3, 4], support: [5, 6]}}
+  : {paras: [1, 2], summary: [50, 110], bullet: 28, lists: {strengths: [3, 4], watchFor: [2, 3], support: [3, 4]}}
+
 function validate(r, listLabel) {
   const errors = []
   const paras = String(r.summary || '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
   const summaryWords = words(paras.join(' '))
-  if (paras.length < 1 || paras.length > 2) errors.push(`summary must be 1–2 paragraphs (got ${paras.length})`)
-  if (summaryWords < 50 || summaryWords > 110) errors.push(`summary must be 60–100 words (got ${summaryWords})`)
-  const lists = {strengths: [3, 4], watchFor: [2, 3], support: [3, 4]}
-  for (const [k, [min, max]] of Object.entries(lists)) {
+  if (paras.length < FORMAT.paras[0] || paras.length > FORMAT.paras[1]) errors.push(`summary must be ${FORMAT.paras.join('–')} paragraphs (got ${paras.length})`)
+  if (summaryWords < FORMAT.summary[0] || summaryWords > FORMAT.summary[1]) errors.push(`summary must be ${FORMAT.summary.join('–')} words (got ${summaryWords})`)
+  for (const [k, [min, max]] of Object.entries(FORMAT.lists)) {
     const list = Array.isArray(r[k]) ? r[k] : []
     if (list.length < min || list.length > max) errors.push(`${k} needs ${min}–${max} bullets (got ${list.length})`)
     for (const b of list) {
       const m = String(b).match(/^([^:]{2,30}):\s+(.+)$/)
       if (!m) errors.push(`${k} bullet is not "Label: sentence": ${b}`)
-      else if (m[1] !== listLabel && words(m[2]) > 28) errors.push(`${k} bullet sentence over 25 words: ${b}`)
+      else if (m[1] !== listLabel && words(m[2]) > FORMAT.bullet) errors.push(`${k} bullet text over ${FORMAT.bullet} words: ${b}`)
     }
   }
   if (listLabel) {
@@ -232,12 +236,15 @@ async function generate(slotKey, arcana, adult) {
   const name = ARCANA_NAMES[arcana]
   const grounding = Object.fromEntries(slot.ground.map((f) => [f, pick(adult, f)]).filter(([, v]) => v))
   const ideas = slot.list ? slot.list.sources.map((s) => CORPUS[s]?.[arcana]).filter(Boolean).join('\n\n') : ''
-  const shape = '{"summary": string (Who they are, 2 paragraphs separated by a blank line), "strengths": string[], "watchFor": string[], "support": string[]}'
+  const shape = `{"summary": string (Who they are, ${FORMAT.paras.join('–')} paragraphs separated by a blank line), "strengths": string[], "watchFor": string[], "support": string[]}`
   const system = `You write parent-facing readings for The Matrix of Destiny kids report. Follow these rules exactly:\n\n${VOICE}\n\nRespond with one JSON object only, no markdown: ${shape}`
   const user = [
     `Slot: ${slotKey} (${slot.label})`,
     `Arcana ${arcana}, ${name}.`,
     slot.note || '',
+    opts.long
+      ? 'LONG FORMAT (overrides the VOICE.md length table): summary 3–4 paragraphs, 250–320 words, showing how this energy looks at home, at school and in play, with one everyday scene. Strengths 4–5 bullets, watch for 3–4, how to help 5–6; each bullet is "Label: " then one or two sentences, under 40 words. Same voice and never-write list.'
+      : '',
     'Ground the reading in this meaning of the arcana from our adult chart (it addresses adults; translate it to a child and a parent, keep only what fits a child):',
     JSON.stringify(grounding, null, 1),
     slot.list
