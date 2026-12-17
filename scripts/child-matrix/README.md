@@ -67,6 +67,40 @@ Fills `titleEn`, `bodyEnLiteral`, `bodyEnProduct`, `bulletsEn` and sets `quality
 
 On HTTP 429/503: exponential backoff from 60s (3 retries), then skip date.
 
+## Reference corpus: matrix-destiny.com (English)
+
+The kids report our calculator reproduces exactly (`app/lib/kids/kidChart.ts`). 773 fetched reports (390 dates, both genders) dedupe to **288 texts + 6 section intros**. `reference-map.json` maps each source type to our `positionKey` and the one chart point that keys its text. Every anchor was checked against our calculator in 773 of 773 reports.
+
+| Source type | Our slot | Text keyed by | Arcana |
+| --- | --- | --- | --- |
+| 1 Characterization | `outer-character` | day | 1–22 |
+| 2 Recommendations for parents | `parent-tips` | day | 1–22 |
+| 3 Child in communication | `communication` | centre | 16 |
+| 4 Raising a child | `raising` | day | 1–22 |
+| 5 Ancestral lessons | `ancestral-line` | fatherTop / motherTop | 2–22 |
+| 7 Talents from birth | `personal-talents` | month | 1–12 |
+| 8 / 9 Female / male line talents | `mother-` / `father-line-talents` | motherTop / fatherTop | 3–22 / 2–22 |
+| 10 Hobbies | `hobbies` | month | 1–12 |
+| 11 Profession | `profession` | profession | 3–22 |
+| 12 Important for success | `success` | channel | 3–22 |
+| 13 The purpose (one library) | all six purpose slots | sky, socialMale | 3–22 |
+| 15 Fears and blocks | `fears` | bottom | 3–22 |
+| 18 Forecast | `forecast` | the age point | 3–22 |
+
+There is no source text for `sky-character` or `spiritual-main`. Girl/boy pairs exist for arcana 3 and 4 in types 1, 2, 4, 5, 8, 9, 13, 15 and 18, and for 18 and 19 in fears. That matches our gendered blocks one-to-one.
+
+**Rule:** this is someone else's product copy. It goes into the read-only `referenceEn` / `referenceSource` fields as a brief for editors and for the rewrite step. It never goes into `bodyEnProduct`, and it is never committed to git: the extracted corpus lives in the gitignored `out/child-matrix/reference/` folder.
+
+```bash
+# Reads ~/child-charts (override with --dir), reads Sanity, prints the plan, writes out/child-matrix/reference/
+pnpm cm:reference:dry
+pnpm cm:reference            # patches referenceEn + referenceSource on the matched blocks (drafts and published)
+```
+
+Needs `SANITY_STUDIO_PROJECT_ID`, `SANITY_STUDIO_DATASET` and `SANITY_WRITE_TOKEN` (the dry run accepts `SANITY_API_TOKEN`; reading drafts needs a token either way).
+
+Last dry run (production, 2026-12-17): 399 patches, 0 real gaps. `social-result` 13 has no block because our calculator never produces it there. `social-female` 10 and 11 each have two drafts (`…social-female.10` and `…social-purpose-social-female-10`): delete the dotted ones.
+
 ## Completeness
 
 **Mapped positions** (`calcPath` set): drive scrape planning from **observed** adult-chart tuples only. Do not chase engine-impossible combos.

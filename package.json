@@ -23,6 +23,8 @@
     "cm:coverage": "node scripts/child-matrix/coverage.mjs",
     "cm:translate": "node scripts/child-matrix/translate.mjs --dataset production",
     "cm:translate:dry": "node scripts/child-matrix/translate.mjs --dataset production --dry --limit 3",
+    "cm:reference:dry": "node scripts/child-matrix/reference-matrix-destiny.mjs",
+    "cm:reference": "node scripts/child-matrix/reference-matrix-destiny.mjs --apply",
     "cm:import:dry": "node scripts/child-matrix/import.mjs --dry --file seed/child-matrix/sections.ndjson --file seed/child-matrix/positions.ndjson --file out/child-matrix/snapshots.ndjson --file out/child-matrix/interpretations.ndjson",
     "cm:import": "node scripts/child-matrix/import.mjs --replace --file seed/child-matrix/sections.ndjson --file seed/child-matrix/positions.ndjson --file out/child-matrix/snapshots.ndjson --file out/child-matrix/interpretations.ndjson"
   },

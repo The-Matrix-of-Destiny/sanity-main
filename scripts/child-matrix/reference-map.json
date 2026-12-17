@@ -1,0 +1,35 @@
+{
+  "source": "matrix-destiny.com children report (GET /wp-json/c/v1/calc/children/calculate/DD.MM.YYYY?gender=f|m&language=en)",
+  "verified": "773 reports (390 dates 1969–2026, both genders). Each anchor matched the block's arcana in 773/773 reports, computed with app lib/kids/kidChart.ts computeKidPoints.",
+  "notes": [
+    "Each reference text is keyed by ONE anchor point, even when the row displays several arcana (e.g. raising shows day, day1, day2 but only day carries text).",
+    "Gender: a (type, arcana) with two source ids is a girl/boy pair, told apart by which response file (-f / -m) carries it. One id means it fits both.",
+    "type 13 is one purpose library: the reference shows exactly two texts per report, anchored on sky and socialMale. We store it against all six purpose slots as reference.",
+    "type 18 forecast is keyed by the age point itself. When that point is 1 or 2 (no copy exists) the reference falls back to the point 40 years on or the sum."
+  ],
+  "types": {
+    "1":  {"title": "Characterization of qualities", "positionKeys": ["outer-character"], "anchor": "day"},
+    "2":  {"title": "Recommendations for parents", "positionKeys": ["parent-tips"], "anchor": "day"},
+    "3":  {"title": "Child in communication", "positionKeys": ["communication"], "anchor": "centre"},
+    "4":  {"title": "What should be taken into account in matters of raising a child", "positionKeys": ["raising"], "anchor": "day"},
+    "5":  {"title": "Ancestral lessons of the male / female line", "positionKeys": ["ancestral-line"], "anchor": "fatherTop (male line), motherTop (female line)"},
+    "7":  {"title": "Talents from birth", "positionKeys": ["personal-talents"], "anchor": "month"},
+    "8":  {"title": "Talents in the female line", "positionKeys": ["mother-line-talents"], "anchor": "motherTop"},
+    "9":  {"title": "Talents in the male line", "positionKeys": ["father-line-talents"], "anchor": "fatherTop"},
+    "10": {"title": "Hobbies", "positionKeys": ["hobbies"], "anchor": "month"},
+    "11": {"title": "Line of activity, future profession options", "positionKeys": ["profession"], "anchor": "profession"},
+    "12": {"title": "Important for success", "positionKeys": ["success"], "anchor": "channel"},
+    "13": {"title": "The purpose", "positionKeys": ["heaven-purpose", "earth-purpose", "personal-result", "social-male", "social-female", "social-result"], "anchor": "sky (first text), socialMale (second text)"},
+    "15": {"title": "Subconscious fears and blocks", "positionKeys": ["fears"], "anchor": "bottom"},
+    "18": {"title": "Year's Forecast", "positionKeys": ["forecast"], "anchor": "age point (age 0 = day, 10 = fatherTop, …)"}
+  },
+  "sectionIntros": {
+    "101": "personality",
+    "102": "parent-relationship",
+    "103": "innate-talents",
+    "104": "self-realization",
+    "105": "personal-purpose",
+    "106": "subconscious"
+  },
+  "noReference": ["sky-character", "spiritual-main"]
+}

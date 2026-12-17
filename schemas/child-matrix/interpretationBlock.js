@@ -116,6 +116,22 @@ export default {
       description: 'Polished English copy shown in the product.',
     },
     {
+      name: 'referenceEn',
+      title: 'Reference (English, external)',
+      type: 'text',
+      rows: 8,
+      readOnly: true,
+      description:
+        'The matching reading from an external English report, for research only. Never shown to users; write Product in our own words.',
+    },
+    {
+      name: 'referenceSource',
+      title: 'Reference Source',
+      type: 'string',
+      readOnly: true,
+      description: 'Where the reference came from, e.g. "matrix-destiny.com#444" (site + source block id).',
+    },
+    {
       name: 'bulletsRu',
       title: 'Bullets (Russian)',
       type: 'array',
