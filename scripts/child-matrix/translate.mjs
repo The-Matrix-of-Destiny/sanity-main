@@ -6,17 +6,19 @@
  *   titleEn, bodyEnLiteral, bodyEnProduct, bulletsEn
  * and sets qualityStatus → "translated".
  *
- * Model: same Flash Lite as the app (`googleFlash` in app/lib/ai/models.ts) —
- *   google/gemini-3.1-flash-lite via Vercel AI Gateway (AI_GATEWAY_API_KEY).
+ * Translates through the app's POST /api/i18n/translate (TRANSLATE_SECRET), which owns the
+ * prompt, the model and the AI Gateway key. Needs The-Matrix-of-Destiny/app#1434 live.
  * Patches via Sanity mutate API (SANITY_API_TOKEN or SANITY_WRITE_TOKEN).
  *
  * Usage (from sanity/main, with app env loaded for keys):
  *   SANITY_STUDIO_PROJECT_ID=8j8wjy7o \
  *   SANITY_API_TOKEN=sk... \
- *   AI_GATEWAY_API_KEY=... \
+ *   TRANSLATE_SECRET=... \
  *     node scripts/child-matrix/translate.mjs \
  *       [--dataset production] [--limit 10] [--delay-ms 1500] \
  *       [--force] [--dry] [--id <docId>] [--date YYYY-MM-DD|DD.MM.YYYY]
+ *
+ * Optional: CM_TRANSLATE_APP_URL overrides the app origin (default: production).
  */
 
 import {env, exit, argv} from 'node:process'
@@ -54,17 +56,12 @@ loadEnvFiles([
   path.resolve(__dirname, '../../.env'),
 ])
 
-const PROTECTED_PHRASES = [
-  'Matrix of Destiny',
-  'Arcana',
-  'Destiny Matrix',
-  'Karmic Tail',
-]
-
-/** Mirrors app/lib/ai/models.ts `googleFlash` — do not drift. */
-const GOOGLE_FLASH = 'google/gemini-3.1-flash-lite'
-const DEFAULT_MODEL = env.CM_TRANSLATE_MODEL || GOOGLE_FLASH
-const AI_GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions'
+const DEFAULT_APP_URL = 'https://app.thematrixofdestiny.com'
+const TRANSLATE_PATH = '/api/i18n/translate'
+const MAX_ATTEMPTS = 3
+/** Above the endpoint's 60s limit, so its own timeout response arrives before we abort. */
+const REQUEST_TIMEOUT_MS = 70_000
+const RETRYABLE_STATUSES = new Set([408, 429, 502, 503, 504])
 
 const positionCalcMap = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'position-calc-map.json'), 'utf8'),
@@ -121,7 +118,6 @@ function parseArgs(args) {
     dry: false,
     id: null,
     date: null,
-    model: DEFAULT_MODEL,
   }
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
@@ -132,7 +128,6 @@ function parseArgs(args) {
     else if (a === '--dry') out.dry = true
     else if (a === '--id') out.id = args[++i]
     else if (a === '--date') out.date = args[++i]
-    else if (a === '--model') out.model = args[++i]
     else if (a === '--help' || a === '-h') out.help = true
   }
   return out
@@ -236,96 +231,116 @@ async function sanityPatch(projectId, dataset, token, id, setFields, dry) {
   return json
 }
 
-async function gatewayTranslate({
-  apiKey,
-  model,
-  titleRu,
-  bodySpans,
-  bulletsRu,
-  meta,
-}) {
-  const system = `You are an expert translator for The Matrix of Destiny (Destiny Matrix) child-profile content.
-Translate Russian source into English for a parent-facing product.
+/** A setup problem that every other document would hit too, so the run stops. */
+class FatalError extends Error {}
 
-Respond with a single JSON object only (no markdown), shape:
-{
-  "titleEn": string,
-  "bodyEnLiteralSpans": string[],  // exactly ${bodySpans.length} — faithful literal EN per body span
-  "bodyEnProductSpans": string[],  // exactly ${bodySpans.length} — polished parent-facing EN per span
-  "bulletsEn": string[]            // exactly ${bulletsRu.length} English bullets
+/** @param {string | undefined} raw */
+function resolveTranslateEndpoint(raw) {
+  let url
+  try {
+    url = new URL(raw?.trim() || DEFAULT_APP_URL)
+  } catch {
+    throw new Error(`CM_TRANSLATE_APP_URL is not a valid URL (example: ${DEFAULT_APP_URL}).`)
+  }
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal)) {
+    throw new Error('CM_TRANSLATE_APP_URL must use https (http is allowed for localhost only).')
+  }
+  return `${url.origin}${TRANSLATE_PATH}`
 }
 
-CRITICAL:
-1. bodyEnLiteralSpans: faithful, close to source — same meaning, same span count (${bodySpans.length}).
-2. bodyEnProductSpans: polished for parents — warm, clear, direct; same span count (${bodySpans.length}); do not invent claims.
-3. bulletsEn: same count as bulletsRu (${bulletsRu.length}), one bullet per input.
-4. Keep Arcana numbers and names clear (e.g. "Arcana 6 — The Lovers").
-5. Do NOT translate these terms (keep as-is when they appear): ${PROTECTED_PHRASES.join(', ')}.
-6. Do not add medical/psychological diagnoses. Do not moralize.
-7. Output English only in string values.
-8. Whitespace-only or symbol-only spans: return unchanged.`
-
-  const userPayload = {
-    meta,
-    titleRu: titleRu || '',
-    bodySpans,
-    bulletsRu: bulletsRu || [],
+function parseJson(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
   }
+}
 
+/** Short reason from an error response. Platform timeouts and proxies may not send JSON. */
+function describeErrorBody(text) {
+  const json = parseJson(text)
+  if (typeof json?.error !== 'string') {
+    return text.replace(/\s+/g, ' ').trim().slice(0, 200) || 'empty response'
+  }
+  const issues = (Array.isArray(json.issues) ? json.issues : [])
+    .slice(0, 3)
+    .map((i) => `${(i?.path || []).join('.') || 'childProfile'}: ${i?.message}`)
+  return issues.length ? `${json.error} (${issues.join('; ')})` : json.error
+}
+
+function isStringArray(value, length) {
+  return (
+    Array.isArray(value) && value.length === length && value.every((v) => typeof v === 'string')
+  )
+}
+
+/** Translate one block through the app. Retries only 408/429/502/503/504, timeouts and network errors. */
+async function translateChildProfile({endpoint, secret, childProfile}) {
   let lastErr
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    if (attempt > 1) {
+      console.error(`    attempt ${attempt - 1}/${MAX_ATTEMPTS} failed: ${lastErr.message}; retrying`)
+      await sleep(2000 * (attempt - 1))
+    }
+
+    let res
+    let text
     try {
-      const res = await fetch(AI_GATEWAY_URL, {
+      res = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${secret}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          messages: [
-            {role: 'system', content: system},
-            {role: 'user', content: JSON.stringify(userPayload)},
-          ],
-        }),
+        body: JSON.stringify({childProfile}),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
-      const json = await res.json()
-      if (!res.ok) {
-        const msg = json?.error?.message || json?.message || JSON.stringify(json)
-        if (res.status === 429 || res.status >= 500) {
-          lastErr = new Error(`AI Gateway ${res.status}: ${msg}`)
-          await sleep(2000 * (attempt + 1))
-          continue
-        }
-        throw new Error(`AI Gateway ${res.status}: ${msg}`)
-      }
-      let text = json?.choices?.[0]?.message?.content || ''
-      // Strip optional markdown fences if the model wraps JSON
-      const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/)
-      if (fence) text = fence[1].trim()
-      const parsed = JSON.parse(text)
-
-      const lit = Array.isArray(parsed.bodyEnLiteralSpans) ? parsed.bodyEnLiteralSpans : []
-      const prod = Array.isArray(parsed.bodyEnProductSpans) ? parsed.bodyEnProductSpans : []
-      const bullets = Array.isArray(parsed.bulletsEn) ? parsed.bulletsEn : []
-
-      while (lit.length < bodySpans.length) lit.push(bodySpans[lit.length] || '')
-      while (prod.length < bodySpans.length) prod.push(lit[prod.length] || bodySpans[prod.length] || '')
-      while (bullets.length < (bulletsRu?.length || 0)) bullets.push(bulletsRu[bullets.length] || '')
-
-      return {
-        titleEn: typeof parsed.titleEn === 'string' ? parsed.titleEn : titleRu || '',
-        bodyEnLiteralSpans: lit.slice(0, bodySpans.length),
-        bodyEnProductSpans: prod.slice(0, bodySpans.length),
-        bulletsEn: bullets.slice(0, bulletsRu?.length || 0),
-      }
+      text = await res.text()
     } catch (e) {
-      lastErr = e
-      if (attempt < 2) await sleep(1500 * (attempt + 1))
+      lastErr = new Error(
+        e?.name === 'TimeoutError'
+          ? `Translate endpoint timed out after ${REQUEST_TIMEOUT_MS / 1000}s`
+          : `Translate endpoint unreachable: ${e?.cause?.code || e?.cause?.message || e?.message}`,
+      )
+      continue
     }
+
+    if (res.ok) {
+      const translated = parseJson(text)?.translated
+      const spans = childProfile.bodySpans.length
+      if (
+        typeof translated?.titleEn !== 'string' ||
+        !isStringArray(translated.bodyEnLiteralSpans, spans) ||
+        !isStringArray(translated.bodyEnProductSpans, spans) ||
+        !isStringArray(translated.bulletsEn, childProfile.bulletsRu.length)
+      ) {
+        throw new Error(`Translate endpoint returned ${res.status} with an unexpected body`)
+      }
+      return translated
+    }
+
+    const reason = describeErrorBody(text)
+    const message = `Translate endpoint returned ${res.status}: ${reason}`
+    if (res.status === 401) {
+      throw new FatalError(`${message}. TRANSLATE_SECRET does not match the one set on ${endpoint}`)
+    }
+    if (res.status === 400 && reason === 'Missing or invalid messages') {
+      throw new FatalError(
+        `${message}. This deployment has no childProfile support; The-Matrix-of-Destiny/app#1434 must be live first`,
+      )
+    }
+    if (res.status === 404 || (res.status >= 300 && res.status < 400)) {
+      throw new FatalError(`${message}. Check CM_TRANSLATE_APP_URL (using ${endpoint})`)
+    }
+    if (res.status === 500 && reason === 'TRANSLATE_SECRET not configured') {
+      throw new FatalError(`${message} on the app`)
+    }
+    if (!RETRYABLE_STATUSES.has(res.status)) throw new Error(message)
+    lastErr = new Error(message)
   }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+  throw new Error(`${lastErr.message} (gave up after ${MAX_ATTEMPTS} attempts)`)
 }
 
 const opts = parseArgs(argv.slice(2))
@@ -335,17 +350,22 @@ if (opts.help) {
   --limit N              Max docs this run (0 = all)
   --delay-ms 1500        Pause between docs
   --force                Re-translate even if EN exists
-  --dry                  Query + translate, do not patch
+  --dry                  Query + translate (billed), do not patch
   --id <docId>           Single document
   --date YYYY-MM-DD|DD.MM.YYYY  Only blocks needed for that birth date
-  --model ${GOOGLE_FLASH}   (default = app googleFlash)
+
+Env:
+  SANITY_STUDIO_PROJECT_ID   Sanity project
+  SANITY_API_TOKEN           Sanity token (or SANITY_WRITE_TOKEN)
+  TRANSLATE_SECRET           Must match TRANSLATE_SECRET on the app
+  CM_TRANSLATE_APP_URL       App origin (default: ${DEFAULT_APP_URL})
 `)
   exit(0)
 }
 
 const projectId = env.SANITY_STUDIO_PROJECT_ID || env.NEXT_PUBLIC_SANITY_PROJECT_ID
 const token = env.SANITY_API_TOKEN || env.SANITY_WRITE_TOKEN
-const apiKey = env.AI_GATEWAY_API_KEY
+const secret = env.TRANSLATE_SECRET?.trim()
 
 if (!projectId) {
   console.error('SANITY_STUDIO_PROJECT_ID (or NEXT_PUBLIC_SANITY_PROJECT_ID) is required.')
@@ -355,8 +375,21 @@ if (!token) {
   console.error('SANITY_API_TOKEN (or SANITY_WRITE_TOKEN) is required.')
   exit(1)
 }
-if (!apiKey) {
-  console.error('AI_GATEWAY_API_KEY is required (same gateway as app/lib/ai/models.ts googleFlash).')
+if (!secret) {
+  console.error('TRANSLATE_SECRET is required (same value as TRANSLATE_SECRET on the app).')
+  exit(1)
+}
+// fetch() repeats an invalid header value in its error message, which would log the secret.
+if (!/^[\x21-\x7e]+$/.test(secret)) {
+  console.error('TRANSLATE_SECRET contains whitespace or non-ASCII characters.')
+  exit(1)
+}
+
+let endpoint
+try {
+  endpoint = resolveTranslateEndpoint(env.CM_TRANSLATE_APP_URL)
+} catch (e) {
+  console.error(e.message)
   exit(1)
 }
 
@@ -389,7 +422,7 @@ const query = `*[${filterParts.join(' && ')}] | order(_updatedAt asc) {
 }`
 
 console.error(
-  `[cm:translate] project=${projectId} dataset=${opts.dataset} model=${opts.model} dry=${opts.dry} force=${opts.force}${opts.date ? ` date=${opts.date}` : ''}`,
+  `[cm:translate] project=${projectId} dataset=${opts.dataset} endpoint=${endpoint} dry=${opts.dry} force=${opts.force}${opts.date ? ` date=${opts.date}` : ''}`,
 )
 
 let dateFilter = null
@@ -433,16 +466,18 @@ for (let i = 0; i < docs.length; i++) {
 
     console.error(`  … ${label} (spans=${bodySpans.length} bullets=${(doc.bulletsRu || []).length})`)
 
-    const result = await gatewayTranslate({
-      apiKey,
-      model: opts.model,
-      titleRu: doc.titleRu,
-      bodySpans,
-      bulletsRu: doc.bulletsRu || [],
-      meta: {
-        sectionKey: doc.sectionKey,
-        positionKey: doc.positionKey,
-        arcanaNumber: doc.arcanaNumber,
+    const result = await translateChildProfile({
+      endpoint,
+      secret,
+      childProfile: {
+        titleRu: doc.titleRu,
+        bodySpans,
+        bulletsRu: doc.bulletsRu || [],
+        meta: {
+          sectionKey: doc.sectionKey,
+          positionKey: doc.positionKey,
+          arcanaNumber: doc.arcanaNumber,
+        },
       },
     })
 
@@ -468,6 +503,10 @@ for (let i = 0; i < docs.length; i++) {
   } catch (e) {
     failed++
     console.error(`  ✗ ${doc._id}: ${e instanceof Error ? e.message : e}`)
+    if (e instanceof FatalError) {
+      console.error(`[cm:translate] stopping: ${docs.length - i - 1} document(s) not attempted`)
+      break
+    }
   }
 
   if (opts.delayMs > 0 && i < docs.length - 1) await sleep(opts.delayMs)

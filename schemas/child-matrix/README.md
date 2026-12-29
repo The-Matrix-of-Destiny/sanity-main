@@ -64,7 +64,7 @@ Pipeline:
 
 1. Scraper writes each chunk to a `sourceSnapshot`.
 2. Transform step creates draft `interpretationBlock` documents with `qualityStatus: "raw"`.
-3. `npm run cm:translate` fills EN fields on live Sanity docs (`titleEn`, `bodyEnLiteral`, `bodyEnProduct`, `bulletsEn`) and sets `qualityStatus: "translated"`.
+3. `npm run cm:translate` fills EN fields on live Sanity docs (`titleEn`, `bodyEnLiteral`, `bodyEnProduct`, `bulletsEn`) and sets `qualityStatus: "translated"`. It calls the app’s translation endpoint, so [app #1434](https://github.com/The-Matrix-of-Destiny/app/pull/1434) must be live and `TRANSLATE_SECRET` set. Start with `npm run cm:translate:dry -- --force`; see [Translate](../../scripts/child-matrix/README.md#translate-live-sanity).
 4. Editors advance status through `reviewed` → `published`.
 
 ## Query shape (front-end)
